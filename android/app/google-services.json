@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1055292920023",
+    "project_id": "my-connect-67683",
+    "storage_bucket": "my-connect-67683.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1055292920023:android:2d9d2adbf1e6ab66996092",
+        "android_client_info": {
+          "package_name": "com.myconnect.myconnect"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC6cNMeFnrNObb5CNgzNfX0-SL1T8kOVj4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
