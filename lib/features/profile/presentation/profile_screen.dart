@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:myconnect_api/myconnect_api.dart';
 
 import '../../../core/errors.dart';
+import '../../../core/services/notification_service.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../../data/providers.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/profile_controller.dart';
 
@@ -19,6 +21,21 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _updatingAvailability = false;
+  bool? _notificationsEnabled;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(_refreshNotificationStatus);
+  }
+
+  Future<void> _refreshNotificationStatus() async {
+    final enabled =
+        await ref.read(notificationServiceProvider).areNotificationsEnabled();
+    if (mounted) {
+      setState(() => _notificationsEnabled = enabled);
+    }
+  }
 
   Future<void> _changeAvailability(Availability target) async {
     if (_updatingAvailability) {
@@ -75,16 +92,65 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
               const SizedBox(height: 16),
               Card(
-                child: ListTile(
-                  key: const Key('profile_documents_tile'),
-                  leading: const Icon(Icons.folder_shared_outlined),
-                  title: const Text('Private documents'),
-                  subtitle: const Text('Upload & view encrypted S3 files'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => context.push('/documents'),
+                child: Column(
+                  children: [
+                    ListTile(
+                      key: const Key('profile_notifications_tile'),
+                      leading: Icon(
+                        _notificationsEnabled == false
+                            ? Icons.notifications_off_outlined
+                            : Icons.notifications_active_outlined,
+                      ),
+                      title: const Text('Notification alerts'),
+                      subtitle: Text(
+                        _notificationsEnabled == false
+                            ? 'Notifications disabled — tap to open settings'
+                            : 'Channel "$kCallsNotificationChannelName" enabled',
+                      ),
+                      trailing: _notificationsEnabled == false
+                          ? TextButton(
+                              key: const Key(
+                                'profile_open_notification_settings_button',
+                              ),
+                              onPressed: () => ref
+                                  .read(notificationServiceProvider)
+                                  .openNotificationSettings(),
+                              child: const Text('Settings'),
+                            )
+                          : const Icon(Icons.open_in_new),
+                      onTap: () => ref
+                          .read(notificationServiceProvider)
+                          .openNotificationSettings(),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      key: const Key('profile_oem_push_help_tile'),
+                      leading: const Icon(Icons.battery_saver_outlined),
+                      title: const Text('Push delivery troubleshooting'),
+                      subtitle: const Text(
+                        'Autostart & battery steps for Vivo, Oppo, Xiaomi',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => context.push('/notifications/troubleshoot'),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
+              if (ref.watch(documentsFeatureEnabledProvider)) ...[
+                Card(
+                  child: ListTile(
+                    key: const Key('profile_documents_tile'),
+                    leading: const Icon(Icons.folder_shared_outlined),
+                    title: const Text('Private documents'),
+                    subtitle: const Text('Upload & view encrypted S3 files'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push('/documents'),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 key: const Key('profile_sign_out_button'),
                 onPressed: isSigningOut

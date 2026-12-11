@@ -8,8 +8,16 @@ import 'package:myconnect/core/result.dart';
 import 'package:myconnect/core/services/notification_service.dart';
 import 'package:myconnect/data/providers.dart';
 import 'package:myconnect/data/repositories/device_repository.dart';
+import 'package:myconnect/data/repositories/mock_auth_repository.dart';
+import 'package:myconnect/features/auth/application/auth_controller.dart';
+import 'package:myconnect/services/session_store.dart';
 
 class _MockDeviceRepository extends Mock implements DeviceRepository {}
+
+class _SignedInAuthController extends AuthController {
+  @override
+  AuthState build() => AuthState.signedIn(buildMockProfile());
+}
 
 void main() {
   group('NotificationService', () {
@@ -22,8 +30,14 @@ void main() {
         ),
       ).thenAnswer((_) async => const Success<void>(null));
 
+      final sessionStore = MemorySessionStore();
+      await sessionStore.saveSession(token: 'tok_test', profileId: 'emp_01');
+
       final container = ProviderContainer(
-        overrides: [deviceRepositoryProvider.overrideWithValue(deviceRepo)],
+        overrides: [
+          sessionStoreProvider.overrideWithValue(sessionStore),
+          deviceRepositoryProvider.overrideWithValue(deviceRepo),
+        ],
       );
       addTearDown(container.dispose);
 
@@ -78,7 +92,10 @@ void main() {
       );
 
       final container = ProviderContainer(
-        overrides: [routerProvider.overrideWithValue(router)],
+        overrides: [
+          routerProvider.overrideWithValue(router),
+          authControllerProvider.overrideWith(_SignedInAuthController.new),
+        ],
       );
       addTearDown(container.dispose);
 

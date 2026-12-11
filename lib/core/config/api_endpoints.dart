@@ -26,10 +26,6 @@ abstract final class ApiEndpoints {
   // Realtime WebSocket auth
   static const String broadcastingAuth = '/broadcasting/auth';
 
-  // Recordings / Private S3 signed URLs (Admin)
-  static String recordingSignedUrl(String callId) =>
-      '/admin/calls/$callId/recording';
-
   // Private File & Document Storage (S3-Compatible via Laravel)
   static const String documentsList = '/documents';
   static const String documentsPresignUpload = '/documents/presign-upload';

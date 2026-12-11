@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
+import 'response_sanity.dart';
 
 /// Result of `POST /calls`, distinguishing a newly created call (201) from an
 /// idempotent retry hit (200).
@@ -95,7 +96,7 @@ class LiveCallRepository implements CallRepository {
         );
       }
       return StartCallResult(
-        call: data,
+        call: sanitizeCall(data),
         alreadyExisted: response.statusCode == 200,
       );
     });
@@ -121,7 +122,7 @@ class LiveCallRepository implements CallRepository {
           );
         }
         return CursorPage<Call>(
-          items: data.data,
+          items: [for (final item in data.data) sanitizeCall(item)],
           nextCursor: data.nextCursor,
         );
       });
@@ -137,7 +138,7 @@ class LiveCallRepository implements CallRepository {
             statusCode: 404,
           );
         }
-        return data;
+        return sanitizeCall(data);
       });
 
   @override
@@ -171,7 +172,7 @@ class LiveCallRepository implements CallRepository {
           message: 'Empty disposition response.',
         );
       }
-      return data;
+      return sanitizeCall(data);
     });
   }
 }

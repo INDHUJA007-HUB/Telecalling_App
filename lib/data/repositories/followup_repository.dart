@@ -3,6 +3,7 @@ import 'package:myconnect_api/myconnect_api.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
+import 'response_sanity.dart';
 
 /// Repository for follow-up and callback tasks.
 abstract interface class FollowUpRepository {
@@ -51,7 +52,7 @@ class LiveFollowUpRepository implements FollowUpRepository {
           );
         }
         return CursorPage<FollowUp>(
-          items: data.data,
+          items: [for (final item in data.data) sanitizeFollowUp(item)],
           nextCursor: data.nextCursor,
         );
       });
@@ -73,7 +74,7 @@ class LiveFollowUpRepository implements FollowUpRepository {
             message: 'Empty follow-up patch response.',
           );
         }
-        return data;
+        return sanitizeFollowUp(data);
       });
 
   @override
@@ -115,7 +116,7 @@ class LiveFollowUpRepository implements FollowUpRepository {
           message: 'Empty follow-up patch response.',
         );
       }
-      return data;
+      return sanitizeFollowUp(data);
     });
   }
 }

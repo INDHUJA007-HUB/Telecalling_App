@@ -1,6 +1,6 @@
 # Installing MY CONNECT (Android Tester Guide)
 
-Version: `1.0.0+1` (`com.myconnect.myconnect`)
+Version: `1.0.0+2` (`com.myconnect.myconnect`)
 
 ## 1. Download & Allow Installation
 
@@ -18,14 +18,25 @@ Version: `1.0.0+1` (`com.myconnect.myconnect`)
 2. When **Enable Notifications** appears after sign-in, tap **Allow notifications** so you receive incoming call alerts, assigned leads, and due follow-up reminders.
    - `[Screenshot placeholder: Enable Notifications screen]`
 
-## 3. Battery Optimization Settings (Important for Calls & Push)
+## 3. Autostart & Battery Optimization Settings (Vivo, Oppo, Xiaomi, Samsung)
 
-Aggressive battery savers can delay incoming call alerts when the app is in the background. Set MY CONNECT to **Unrestricted / Don't optimize**:
+Aggressive OEM battery and background managers can stop **MY CONNECT** from receiving high-priority FCM call alerts when the app is closed. Configure all applicable steps below (and open **Profile -> Push delivery troubleshooting** in the app if alerts do not arrive):
 
-- **Samsung (One UI):** *Settings -> Apps -> MY CONNECT -> Battery -> Unrestricted*.
-- **Xiaomi / Redmi / POCO (MIUI / HyperOS):** *Settings -> Apps -> Manage apps -> MY CONNECT -> Battery saver -> No restrictions*, and enable **Autostart**.
-- **Oppo / Realme (ColorOS):** *Settings -> Apps -> App management -> MY CONNECT -> Battery usage -> Allow background activity* + *Allow auto-launch*.
-- **Vivo / iQOO (FuntouchOS / OriginOS):** *Settings -> Battery -> Background power consumption management -> MY CONNECT -> Allow high background power usage*.
+- **Vivo / iQOO (FuntouchOS / OriginOS):**
+  1. *Settings -> Apps -> MY CONNECT -> Permissions -> Autostart* -> **ON** (also check *iManager -> App manager -> Autostart*).
+  2. *Settings -> Battery -> Background power consumption management -> MY CONNECT* -> **Allow high background power usage**.
+  3. *Settings -> Notifications -> MY CONNECT -> Calls & Follow-ups (`myconnect_calls`)* -> **Allow notifications + Pop-up on screen**.
+- **Oppo / Realme / OnePlus (ColorOS):**
+  1. *Settings -> Apps -> App management -> MY CONNECT -> Battery usage* -> enable **Allow background activity** and **Allow auto-launch**.
+  2. Open Android Recent Apps -> tap the menu (`⋮`) on **MY CONNECT** -> tap **Lock**.
+  3. *Settings -> Notifications & status bar -> MY CONNECT -> Calls & Follow-ups* -> **Allow**.
+- **Xiaomi / Redmi / POCO (MIUI / HyperOS):**
+  1. *Settings -> Apps -> Manage apps -> MY CONNECT -> Autostart* -> **ON**.
+  2. *Settings -> Apps -> Manage apps -> MY CONNECT -> Battery saver* -> **No restrictions**.
+  3. *Settings -> Apps -> Manage apps -> MY CONNECT -> Other permissions* -> enable **Show on Lock screen** and **Display pop-up windows while running in the background**.
+- **Samsung (One UI):**
+  - *Settings -> Apps -> MY CONNECT -> Battery* -> **Unrestricted**.
+  - *Settings -> Notifications -> App notifications -> MY CONNECT* -> verify **Calls & Follow-ups** is ON.
 
 ## 4. Support & Feedback
 

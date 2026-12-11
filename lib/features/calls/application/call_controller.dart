@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:myconnect_api/myconnect_api.dart';
 import 'package:uuid/uuid.dart';
@@ -342,9 +343,19 @@ class CallController extends Notifier<CallState> {
         CallStatus.answered => CallPhase.answered,
         CallStatus.busy => CallPhase.busy,
         CallStatus.unanswered => CallPhase.unanswered,
-        CallStatus.failed || CallStatus.unknownDefaultOpenApi => CallPhase.failed,
+        CallStatus.failed => CallPhase.failed,
         CallStatus.ended => CallPhase.ended,
+        CallStatus.unknownDefaultOpenApi => _logUnknownStatus(),
       };
+
+  static CallPhase _logUnknownStatus() {
+    if (kDebugMode) {
+      debugPrint(
+        '[CALL] Unknown CallStatus value received; mapping safely to Connecting.',
+      );
+    }
+    return CallPhase.connecting;
+  }
 }
 
 /// Global outbound call controller provider.

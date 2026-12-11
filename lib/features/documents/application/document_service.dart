@@ -67,9 +67,11 @@ String _inferMimeType(String fileName) {
 /// pre-signed upload (with multipart fallback) + temporary signed download URLs.
 class DocumentService {
   /// Creates a [DocumentService].
-  DocumentService(this._ref);
+  DocumentService(this._ref, {DateTime Function()? clock})
+      : _clock = clock ?? DateTime.now;
 
   final Ref _ref;
+  final DateTime Function() _clock;
 
   /// Lists accessible private documents, optionally scoped to a lead/customer.
   Future<Result<List<DocumentItem>>> listDocuments({
@@ -146,7 +148,8 @@ class DocumentService {
     }
   }
 
-  /// Always requests a fresh temporary signed URL before viewing/downloading.
+  /// Always requests a fresh temporary signed URL before viewing/downloading
+  /// and never caches or logs it.
   Future<Result<SignedDocumentUrl>> fetchSignedUrl(String documentId) async {
     final result = await _ref
         .read(documentRepositoryProvider)
@@ -160,6 +163,14 @@ class DocumentService {
           AppError(
             code: AppErrorCode.unknown,
             message: 'Server returned an invalid signed document URL.',
+          ),
+        );
+      }
+      if (!result.value.expiresAt.toUtc().isAfter(_clock().toUtc())) {
+        return const Failure<SignedDocumentUrl>(
+          AppError(
+            code: AppErrorCode.unknown,
+            message: 'Signed document URL has already expired. Try again.',
           ),
         );
       }

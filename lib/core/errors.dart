@@ -112,6 +112,16 @@ class AppError implements Exception {
   bool get isNotAvailable =>
       code == AppErrorCode.forbidden || code == AppErrorCode.notFound;
 
+  /// First per-field validation error if available, otherwise [message].
+  String get primaryValidationMessage {
+    for (final messages in fieldErrors.values) {
+      if (messages.isNotEmpty) {
+        return messages.first;
+      }
+    }
+    return message;
+  }
+
   @override
   String toString() => 'AppError(${code.wireValue}, $message)';
 }

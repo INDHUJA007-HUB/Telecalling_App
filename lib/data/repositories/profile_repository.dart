@@ -4,6 +4,7 @@ import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
 import 'mock_auth_repository.dart';
+import 'response_sanity.dart';
 
 /// Repository for employee profile, availability, and the Today dashboard.
 abstract interface class ProfileRepository {
@@ -38,7 +39,7 @@ class LiveProfileRepository implements ProfileRepository {
             message: 'Empty profile response.',
           );
         }
-        return data;
+        return sanitizeProfile(data);
       });
 
   @override
@@ -81,7 +82,7 @@ class LiveProfileRepository implements ProfileRepository {
           message: 'Empty availability response.',
         );
       }
-      return data;
+      return sanitizeProfile(data);
     });
   }
 
@@ -95,7 +96,7 @@ class LiveProfileRepository implements ProfileRepository {
             message: 'Empty today response.',
           );
         }
-        return data;
+        return sanitizeToday(data);
       });
 }
 

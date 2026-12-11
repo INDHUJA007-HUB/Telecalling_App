@@ -4,13 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/formatters.dart';
 import '../../../core/result.dart';
 import '../../../core/widgets/widgets.dart';
+import '../../../data/providers.dart';
 import '../application/document_service.dart';
 import '../data/document_models.dart';
 import 'document_upload_widget.dart';
 
 /// Screen presenting [DocumentUploadWidget] and [SecureDocumentList] for
 /// uploading and opening private S3-backed documents via temporary signed URLs.
-class DocumentsScreen extends StatelessWidget {
+class DocumentsScreen extends ConsumerWidget {
   /// Creates a [DocumentsScreen].
   const DocumentsScreen({
     super.key,
@@ -21,19 +22,50 @@ class DocumentsScreen extends StatelessWidget {
   final DocumentScopeFilter scope;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(documentsFeatureEnabledProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Private documents')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            DocumentUploadWidget(scope: scope),
-            const SizedBox(height: 12),
-            Expanded(child: SecureDocumentList(scope: scope)),
-          ],
-        ),
-      ),
+      body: enabled
+          ? Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  DocumentUploadWidget(scope: scope),
+                  const SizedBox(height: 12),
+                  Expanded(child: SecureDocumentList(scope: scope)),
+                ],
+              ),
+            )
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.folder_off_outlined,
+                      size: 48,
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Documents unavailable',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Private document storage endpoints are not enabled on this backend.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }

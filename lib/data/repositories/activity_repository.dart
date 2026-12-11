@@ -3,6 +3,7 @@ import 'package:myconnect_api/myconnect_api.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
+import 'response_sanity.dart';
 
 /// Repository for personal activity counts and recent call history.
 abstract interface class ActivityRepository {
@@ -28,7 +29,7 @@ class LiveActivityRepository implements ActivityRepository {
             message: 'Empty activity response.',
           );
         }
-        return data;
+        return sanitizeActivity(data);
       });
 }
 

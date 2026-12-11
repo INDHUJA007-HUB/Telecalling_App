@@ -105,6 +105,9 @@ class OutcomeController extends Notifier<OutcomeFormState> {
       resolvedCall = (await ref.read(callRepositoryProvider).getCall(callId))
           .valueOrNull;
     }
+    if (!ref.mounted) {
+      return;
+    }
     state = state.copyWith(
       call: resolvedCall,
       disposition: draft?.disposition,
@@ -191,11 +194,17 @@ class OutcomeController extends Notifier<OutcomeFormState> {
         ref.invalidate(todayControllerProvider);
         ref.invalidate(leadsControllerProvider);
         ref.invalidate(followUpsControllerProvider);
+        if (!ref.mounted) {
+          return true;
+        }
         state = state.copyWith(isSaving: false);
         return true;
       case Failure<Call>(:final error):
         final isOffline = error.code == AppErrorCode.network ||
             error.code == AppErrorCode.timeout;
+        if (!ref.mounted) {
+          return false;
+        }
         state = state.copyWith(
           isSaving: false,
           savedOfflinePendingRetry: isOffline,

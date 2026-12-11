@@ -2,7 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:myconnect_api/myconnect_api.dart';
 
-import '../../core/env.dart';
+import '../../core/config/app_config.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../../services/session_store.dart';
@@ -16,13 +16,13 @@ Dio createDio({
 }) {
   final resolvedBaseUrl = (baseUrl != null && baseUrl.isNotEmpty)
       ? baseUrl
-      : (Env.apiBase.isNotEmpty ? Env.apiBase : MyconnectApi.basePath);
+      : AppConfig.apiBaseUrl;
 
   final dio = Dio(
     BaseOptions(
       baseUrl: resolvedBaseUrl,
       connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 20),
+      receiveTimeout: const Duration(seconds: 45),
       headers: const <String, Object?>{
         'Accept': 'application/json',
         'Content-Type': 'application/json',
@@ -169,7 +169,12 @@ class _ErrorMappingInterceptor extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final mapped = _mapDioException(err);
-    if (mapped.code == AppErrorCode.unauthenticated) {
+    final path = err.requestOptions.path;
+    final isAuthEndpoint =
+        path.endsWith('/auth/login') ||
+        path.endsWith('/auth/activate') ||
+        path.endsWith('/auth/logout');
+    if (mapped.code == AppErrorCode.unauthenticated && !isAuthEndpoint) {
       onUnauthenticated?.call();
     }
     handler.next(err.copyWith(error: mapped));

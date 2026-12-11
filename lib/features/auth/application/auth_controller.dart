@@ -73,6 +73,7 @@ class AuthState {
 /// Manages session restoration, activation, sign-in, and logout.
 class AuthController extends Notifier<AuthState> {
   bool _restoreScheduled = false;
+  bool _handlingSessionExpired = false;
 
   @override
   AuthState build() {
@@ -96,7 +97,7 @@ class AuthController extends Notifier<AuthState> {
     switch (result) {
       case Success<Profile>(:final value):
         state = AuthState.signedIn(value);
-        await ref.read(notificationServiceProvider).syncTokenAfterSignIn();
+        await _syncPushOnSignIn();
         await ref.read(realtimeServiceProvider).connect(value.id);
       case Failure<Profile>(:final error):
         if (error.code == AppErrorCode.unauthenticated) {
@@ -123,7 +124,7 @@ class AuthController extends Notifier<AuthState> {
     switch (result) {
       case Success<AuthActivatePost200Response>(:final value):
         state = AuthState.signedIn(value.profile);
-        await ref.read(notificationServiceProvider).syncTokenAfterSignIn();
+        await _syncPushOnSignIn();
         await ref.read(realtimeServiceProvider).connect(value.profile.id);
       case Failure<AuthActivatePost200Response>(:final error):
         state = state.copyWith(isSubmitting: false, error: error);
@@ -148,7 +149,7 @@ class AuthController extends Notifier<AuthState> {
     switch (result) {
       case Success<AuthActivatePost200Response>(:final value):
         state = AuthState.signedIn(value.profile);
-        await ref.read(notificationServiceProvider).syncTokenAfterSignIn();
+        await _syncPushOnSignIn();
         await ref.read(realtimeServiceProvider).connect(value.profile.id);
       case Failure<AuthActivatePost200Response>(:final error):
         state = state.copyWith(isSubmitting: false, error: error);
@@ -156,10 +157,18 @@ class AuthController extends Notifier<AuthState> {
     return result;
   }
 
+  Future<void> _syncPushOnSignIn() async {
+    final push = ref.read(notificationServiceProvider);
+    if (!await push.shouldShowPermissionPrompt()) {
+      await push.syncTokenAfterSignIn();
+    }
+    push.flushPendingTapNavigation();
+  }
+
   /// Revokes the token via `POST /auth/logout` and clears [SessionStore].
   Future<void> logout() async {
     state = state.copyWith(isSubmitting: true, clearError: true);
-    await ref.read(realtimeServiceProvider).disconnect();
+    await ref.read(realtimeServiceProvider).disconnect(clearSessionState: true);
     await ref.read(notificationServiceProvider).unregisterOnLogout();
     await ref.read(authRepositoryProvider).logout();
     state = const AuthState.signedOut();
@@ -167,12 +176,22 @@ class AuthController extends Notifier<AuthState> {
 
   /// Signs out locally when the server returns `401 UNAUTHENTICATED`.
   Future<void> handleSessionExpired() async {
-    if (state.status != AuthStatus.signedIn) {
+    if (_handlingSessionExpired || state.status != AuthStatus.signedIn) {
       return;
     }
-    await ref.read(realtimeServiceProvider).disconnect();
-    await ref.read(sessionStoreProvider).clear();
-    state = const AuthState.signedOut();
+    _handlingSessionExpired = true;
+    try {
+      try {
+        await ref.read(notificationServiceProvider).unregisterOnLogout();
+      } catch (_) {
+        // Best-effort device token removal on 401; never block sign-out.
+      }
+      await ref.read(sessionStoreProvider).clear();
+      state = const AuthState.signedOut();
+      await ref.read(realtimeServiceProvider).disconnect(clearSessionState: true);
+    } finally {
+      _handlingSessionExpired = false;
+    }
   }
 
   /// Clears any displayed auth error.

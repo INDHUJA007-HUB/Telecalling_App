@@ -22,15 +22,17 @@ Future<void> main() async {
         // ignore: deprecated_member_use
         FirebaseMessaging.instance.getToken().then((token) {
           if (token != null && token.isNotEmpty) {
-            debugPrint('FCM token (debug only): $token');
+            debugPrint('[PUSH] FCM token (${summarizeFcmToken(token)})');
           }
         }).catchError((Object error) {
-          debugPrint('FCM token lookup failed (debug only): $error');
+          debugPrint('[PUSH] FCM token lookup failed (debug only): $error');
         }),
       );
       // ignore: deprecated_member_use
       FirebaseMessaging.instance.onTokenRefresh.listen(
-        (token) => debugPrint('FCM token refreshed (debug only): $token'),
+        (token) => debugPrint(
+          '[PUSH] FCM token refreshed (${summarizeFcmToken(token)})',
+        ),
       );
     }
   } catch (error) {

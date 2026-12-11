@@ -3,6 +3,7 @@ import 'package:myconnect_api/myconnect_api.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
+import 'response_sanity.dart';
 
 /// Repository for customer profiles and interaction timelines.
 abstract interface class CustomerRepository {
@@ -58,7 +59,7 @@ class LiveCustomerRepository implements CustomerRepository {
           );
         }
         return CursorPage<Interaction>(
-          items: data.data,
+          items: [for (final item in data.data) sanitizeInteraction(item)],
           nextCursor: data.nextCursor,
         );
       });

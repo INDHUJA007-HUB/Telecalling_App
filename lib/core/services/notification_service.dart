@@ -4,12 +4,14 @@ import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app/router.dart';
 import '../../data/providers.dart';
+import '../../features/auth/application/auth_controller.dart';
 import '../../features/calls/application/pending_outcome_controller.dart';
 import '../../features/followups/application/followups_controller.dart';
 import '../../features/inbound/application/inbound_controller.dart';
@@ -25,6 +27,24 @@ const String kCallsNotificationChannelId = 'myconnect_calls';
 const String kCallsNotificationChannelName = 'Calls & Follow-ups';
 
 const String _notificationPromptShownKey = 'notifications_prompt_shown_v1';
+const String _oemHintShownKey = 'oem_push_hint_shown_v1';
+const String _firstPushSyncAtKey = 'first_live_push_sync_at_v1';
+const String _lastPushReceivedAtKey = 'last_push_received_at_v1';
+
+const MethodChannel _androidSettingsChannel = MethodChannel(
+  'com.myconnect.myconnect/settings',
+);
+
+/// Returns a safe non-secret summary containing only token length and first 6
+/// characters (`len=<N> prefix=<first6>`). Never logs the full FCM token.
+String summarizeFcmToken(String token) {
+  final trimmed = token.trim();
+  if (trimmed.isEmpty) {
+    return 'len=0 prefix=';
+  }
+  final prefix = trimmed.length <= 6 ? trimmed : trimmed.substring(0, 6);
+  return 'len=${trimmed.length} prefix=$prefix';
+}
 
 /// Parsed data-only FCM notification payload (`type` + `id` only, plus optional
 /// explicit deep-link `route`).
@@ -104,9 +124,6 @@ String? routeForPushPayload(PushPayload payload) {
   };
 }
 
-/// Backwards-compatible alias for [NotificationService].
-typedef PushService = NotificationService;
-
 /// Top-level background handler for FCM messages (`@pragma('vm:entry-point')`).
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -119,6 +136,12 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 
   final payload = parsePushPayload(message.data);
+  if (kDebugMode) {
+    debugPrint(
+      '[PUSH] background message type=${payload?.type ?? 'notification'} id=${payload?.id ?? 'none'}',
+    );
+  }
+  await _recordPushReceived();
   final fallbackTitle = message.notification?.title?.trim();
   final fallbackBody = message.notification?.body?.trim();
   if (payload == null && (fallbackTitle == null || fallbackTitle.isEmpty)) {
@@ -167,6 +190,18 @@ Future<void> _ensureCallsChannel(FlutterLocalNotificationsPlugin plugin) async {
   await androidPlugin?.createNotificationChannel(channel);
 }
 
+Future<void> _recordPushReceived([DateTime? now]) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(
+      _lastPushReceivedAtKey,
+      (now ?? DateTime.now()).millisecondsSinceEpoch,
+    );
+  } catch (_) {
+    // Ignore in background/non-plugin test environments.
+  }
+}
+
 Future<void> _showLocalNotification(
   FlutterLocalNotificationsPlugin plugin, {
   PushPayload? payload,
@@ -202,24 +237,87 @@ Future<void> _showLocalNotification(
   );
 }
 
+/// Signature for showing a local notification (overridable in unit tests).
+typedef LocalNotificationShower = Future<void> Function(
+  FlutterLocalNotificationsPlugin plugin, {
+  PushPayload? payload,
+  required String title,
+  required String body,
+});
+
 /// Manages Firebase Cloud Messaging permissions (Android 13+ & iOS),
 /// device token registration (`ApiEndpoints.fcmTokenRegister` -> `POST /me/devices`),
 /// foreground/background message handling, and tap deep-linking.
 class NotificationService {
   /// Creates a [NotificationService].
-  NotificationService(this._ref);
+  NotificationService(
+    this._ref, {
+    FlutterLocalNotificationsPlugin? localNotificationsPlugin,
+    this.tokenProvider,
+    this.tokenRefreshStream,
+    this.foregroundMessageStream,
+    this.openedAppMessageStream,
+    this.initialMessageDataProvider,
+    this.permissionRequester,
+    this.notificationsEnabledChecker,
+    this.openSettingsLauncher,
+    this.localNotificationShower,
+    this.firebaseReadyOverride,
+    this.isLiveModeOverride,
+    DateTime Function()? clock,
+  })  : _localNotifications =
+            localNotificationsPlugin ?? FlutterLocalNotificationsPlugin(),
+        _clock = clock ?? DateTime.now;
 
   final Ref _ref;
-  final FlutterLocalNotificationsPlugin _localNotifications =
-      FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _localNotifications;
+
+  /// Optional test override returning the device FCM token.
+  final Future<String?> Function()? tokenProvider;
+
+  /// Optional test override emitting refreshed FCM tokens.
+  final Stream<String>? tokenRefreshStream;
+
+  /// Optional test override emitting foreground FCM messages.
+  final Stream<RemoteMessage>? foregroundMessageStream;
+
+  /// Optional test override emitting background tap FCM messages.
+  final Stream<RemoteMessage>? openedAppMessageStream;
+
+  /// Optional test override returning `getInitialMessage()` data payload.
+  final Future<Map<String, dynamic>?> Function()? initialMessageDataProvider;
+
+  /// Optional test override for requesting OS notification permission.
+  final Future<bool> Function()? permissionRequester;
+
+  /// Optional test override checking whether OS notifications are enabled.
+  final Future<bool> Function()? notificationsEnabledChecker;
+
+  /// Optional test override launching Android notification settings.
+  final Future<bool> Function()? openSettingsLauncher;
+
+  /// Optional test override capturing foreground local notifications.
+  final LocalNotificationShower? localNotificationShower;
+
+  /// Optional test override bypassing `Firebase.apps.isNotEmpty`.
+  final bool? firebaseReadyOverride;
+
+  /// Optional test override bypassing `AppConfig.isLive`.
+  final bool? isLiveModeOverride;
+
+  final DateTime Function() _clock;
 
   bool _initialized = false;
   String? _currentToken;
+  PushPayload? _pendingTapPayload;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
   StreamSubscription<RemoteMessage>? _openedAppSub;
 
-  bool get _firebaseReady => !kIsWeb && Firebase.apps.isNotEmpty;
+  bool get _isLive => isLiveModeOverride ?? AppConfig.isLive;
+
+  bool get _firebaseReady =>
+      firebaseReadyOverride ?? (!kIsWeb && Firebase.apps.isNotEmpty);
 
   String get _platformName =>
       defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
@@ -227,64 +325,115 @@ class NotificationService {
   /// Last registered FCM token in memory during the current session.
   String? get currentToken => _currentToken;
 
+  /// Deferred tap payload captured while startup authentication is pending.
+  @visibleForTesting
+  PushPayload? get pendingTapPayload => _pendingTapPayload;
+
   /// Initializes local notifications, notification channel, and FCM listeners once.
   Future<void> initialize() async {
-    if (_initialized || AppConfig.isMock || !_firebaseReady) {
+    if (_initialized || !_isLive || !_firebaseReady) {
+      if (kDebugMode && !_initialized) {
+        debugPrint(
+          '[PUSH] initialize skipped (live=$_isLive, firebaseReady=$_firebaseReady)',
+        );
+      }
       return;
     }
     _initialized = true;
-
-    await _localNotifications.initialize(
-      settings: _defaultInitializationSettings(),
-      onDidReceiveNotificationResponse: (response) {
-        final raw = response.payload;
-        if (raw == null || raw.isEmpty) {
-          return;
-        }
-        try {
-          final decoded = jsonDecode(raw);
-          if (decoded is Map<String, dynamic>) {
-            final payload = parsePushPayload(decoded);
-            if (payload != null) {
-              handlePayloadTap(payload);
-            }
-          }
-        } catch (_) {
-          // Ignore malformed local notification payloads.
-        }
-      },
-    );
-    await _ensureCallsChannel(_localNotifications);
-
-    if (defaultTargetPlatform == TargetPlatform.iOS) {
-      await FirebaseMessaging.instance
-          .setForegroundNotificationPresentationOptions(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
+    if (kDebugMode) {
+      debugPrint('[PUSH] initialized FCM listeners and $kCallsNotificationChannelId channel');
     }
 
-    _foregroundSub = FirebaseMessaging.onMessage.listen((message) async {
-      await handleForegroundData(
-        message.data,
-        notificationTitle: message.notification?.title,
-        notificationBody: message.notification?.body,
+    if (localNotificationShower == null) {
+      await _localNotifications.initialize(
+        settings: _defaultInitializationSettings(),
+        onDidReceiveNotificationResponse: (response) {
+          _handleLocalPayloadJson(response.payload);
+        },
       );
-    });
+      await _ensureCallsChannel(_localNotifications);
 
-    _openedAppSub = FirebaseMessaging.onMessageOpenedApp.listen((message) {
-      handleNotificationTapData(message.data);
-    });
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await FirebaseMessaging.instance
+            .setForegroundNotificationPresentationOptions(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+      }
+    }
 
-    // ignore: deprecated_member_use
-    _tokenRefreshSub = FirebaseMessaging.instance.onTokenRefresh.listen((token) {
+    _foregroundSub =
+        (foregroundMessageStream ?? FirebaseMessaging.onMessage).listen(
+      (message) async {
+        await handleForegroundData(
+          message.data,
+          notificationTitle: message.notification?.title,
+          notificationBody: message.notification?.body,
+        );
+      },
+    );
+
+    _openedAppSub =
+        (openedAppMessageStream ?? FirebaseMessaging.onMessageOpenedApp).listen(
+      (message) {
+        handleNotificationTapData(message.data);
+      },
+    );
+
+    final refreshStream = tokenRefreshStream ??
+        // ignore: deprecated_member_use
+        FirebaseMessaging.instance.onTokenRefresh;
+    _tokenRefreshSub = refreshStream.listen((token) {
       unawaited(registerToken(token));
     });
 
-    final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-    if (initialMessage != null) {
-      Future.microtask(() => handleNotificationTapData(initialMessage.data));
+    await _checkTerminatedLaunch();
+  }
+
+  Future<void> _checkTerminatedLaunch() async {
+    Map<String, dynamic>? initialData;
+    if (initialMessageDataProvider != null) {
+      initialData = await initialMessageDataProvider!();
+    } else {
+      final initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
+      initialData = initialMessage?.data;
+    }
+    if (initialData != null && initialData.isNotEmpty) {
+      handleNotificationTapData(initialData);
+      return;
+    }
+
+    if (localNotificationShower == null) {
+      try {
+        final launchDetails =
+            await _localNotifications.getNotificationAppLaunchDetails();
+        if (launchDetails?.didNotificationLaunchApp == true) {
+          _handleLocalPayloadJson(
+            launchDetails?.notificationResponse?.payload,
+          );
+        }
+      } catch (_) {
+        // Ignore in non-plugin test environments.
+      }
+    }
+  }
+
+  void _handleLocalPayloadJson(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final payload = parsePushPayload(Map<String, dynamic>.from(decoded));
+        if (payload != null) {
+          handlePayloadTap(payload);
+        }
+      }
+    } catch (_) {
+      // Ignore malformed local notification payloads.
     }
   }
 
@@ -295,21 +444,59 @@ class NotificationService {
       return;
     }
     _currentToken = trimmed;
-    await _ref.read(deviceRepositoryProvider).registerDevice(
+
+    final authToken = await _ref.read(sessionStoreProvider).readToken();
+    if (authToken == null || authToken.isEmpty) {
+      return;
+    }
+
+    if (kDebugMode) {
+      debugPrint(
+        '[PUSH] registerToken -> POST ${ApiEndpoints.fcmTokenRegister} (platform=$_platformName, ${summarizeFcmToken(trimmed)})',
+      );
+    }
+    final result = await _ref.read(deviceRepositoryProvider).registerDevice(
           fcmToken: trimmed,
           platform: _platformName,
         );
+    if (result.isSuccess) {
+      await _recordFirstPushSyncIfMissing();
+    }
+  }
+
+  Future<void> _recordFirstPushSyncIfMissing() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!prefs.containsKey(_firstPushSyncAtKey)) {
+        await prefs.setInt(
+          _firstPushSyncAtKey,
+          _clock().millisecondsSinceEpoch,
+        );
+      }
+    } catch (_) {
+      // Ignore in non-plugin test environments.
+    }
+  }
+
+  Future<String?> _readTokenBestEffort() async {
+    if (tokenProvider != null) {
+      return tokenProvider!();
+    }
+    if (!kIsWeb && Firebase.apps.isNotEmpty) {
+      // ignore: deprecated_member_use
+      return FirebaseMessaging.instance.getToken();
+    }
+    return null;
   }
 
   /// Retrieves the FCM token and syncs it with the backend after sign-in.
   Future<void> syncTokenAfterSignIn() async {
-    if (AppConfig.isMock || !_firebaseReady) {
+    if (!_isLive || !_firebaseReady) {
       return;
     }
     await initialize();
     try {
-      // ignore: deprecated_member_use
-      final token = await FirebaseMessaging.instance.getToken();
+      final token = await _readTokenBestEffort();
       if (token != null && token.isNotEmpty) {
         await registerToken(token);
       }
@@ -318,21 +505,71 @@ class NotificationService {
     }
   }
 
-  /// Removes the registered FCM token via `ApiEndpoints.fcmTokenRemove` on logout.
+  /// Removes the registered FCM token via `ApiEndpoints.fcmTokenRemove` BEFORE
+  /// clearing the session. Always best-effort so logout / 401 never hangs.
   Future<void> unregisterOnLogout() async {
-    if (AppConfig.isMock || !_firebaseReady) {
+    if (!_isLive || !_firebaseReady) {
       return;
     }
     try {
-      final token = _currentToken;
+      final token = _currentToken ?? await _readTokenBestEffort();
       if (token != null && token.isNotEmpty) {
+        if (kDebugMode) {
+          debugPrint(
+            '[PUSH] unregisterOnLogout -> DELETE ${ApiEndpoints.fcmTokenRemove} (${summarizeFcmToken(token)})',
+          );
+        }
         await _ref
             .read(deviceRepositoryProvider)
             .removeDevice(fcmToken: token);
       }
-      _currentToken = null;
     } catch (_) {
-      // Best-effort cleanup during logout.
+      // Best-effort cleanup during logout and 401 expiry.
+    } finally {
+      _currentToken = null;
+    }
+  }
+
+  /// Whether OS-level notifications are currently enabled for MY CONNECT.
+  Future<bool> areNotificationsEnabled() async {
+    if (notificationsEnabledChecker != null) {
+      return notificationsEnabledChecker!();
+    }
+    if (kIsWeb) {
+      return true;
+    }
+    try {
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      final androidEnabled = await androidPlugin?.areNotificationsEnabled();
+      if (androidEnabled != null) {
+        return androidEnabled;
+      }
+      if (Firebase.apps.isNotEmpty) {
+        final settings =
+            await FirebaseMessaging.instance.getNotificationSettings();
+        return settings.authorizationStatus == AuthorizationStatus.authorized ||
+            settings.authorizationStatus == AuthorizationStatus.provisional;
+      }
+    } catch (_) {
+      // Treat unavailable platform APIs gracefully.
+    }
+    return true;
+  }
+
+  /// Opens the Android system notification settings page for MY CONNECT.
+  Future<bool> openNotificationSettings() async {
+    if (openSettingsLauncher != null) {
+      return openSettingsLauncher!();
+    }
+    try {
+      final opened = await _androidSettingsChannel.invokeMethod<bool>(
+        'openNotificationSettings',
+      );
+      return opened ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -342,33 +579,41 @@ class NotificationService {
     if (!_firebaseReady) {
       return true;
     }
-    final settings = await FirebaseMessaging.instance.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
-    final androidPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.requestNotificationsPermission();
+    bool granted;
+    if (permissionRequester != null) {
+      granted = await permissionRequester!();
+    } else {
+      final settings = await FirebaseMessaging.instance.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+      final androidPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      final androidGranted = await androidPlugin?.requestNotificationsPermission();
 
-    final iosPlugin = _localNotifications
-        .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin>();
-    await iosPlugin?.requestPermissions(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
+      final iosPlugin = _localNotifications
+          .resolvePlatformSpecificImplementation<
+              IOSFlutterLocalNotificationsPlugin>();
+      await iosPlugin?.requestPermissions(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      granted = (androidGranted ?? true) &&
+          (settings.authorizationStatus == AuthorizationStatus.authorized ||
+              settings.authorizationStatus == AuthorizationStatus.provisional);
+    }
 
     await syncTokenAfterSignIn();
-    return settings.authorizationStatus == AuthorizationStatus.authorized ||
-        settings.authorizationStatus == AuthorizationStatus.provisional;
+    return granted;
   }
 
   /// Whether the post-sign-in notification permission screen should be shown.
   Future<bool> shouldShowPermissionPrompt() async {
-    if (AppConfig.isMock || !_firebaseReady) {
+    if (!_isLive || !_firebaseReady) {
       return false;
     }
     try {
@@ -376,9 +621,7 @@ class NotificationService {
       if (prefs.getBool(_notificationPromptShownKey) ?? false) {
         return false;
       }
-      final settings =
-          await FirebaseMessaging.instance.getNotificationSettings();
-      return settings.authorizationStatus != AuthorizationStatus.authorized;
+      return !await areNotificationsEnabled();
     } catch (_) {
       return false;
     }
@@ -394,6 +637,50 @@ class NotificationService {
     }
   }
 
+  /// Whether the OEM battery/autostart push hint screen should be shown once
+  /// when pushes appear delayed/missing in live mode.
+  Future<bool> shouldShowPushTroubleshootingHint({
+    Duration gracePeriod = const Duration(minutes: 2),
+  }) async {
+    if (!_isLive || !_firebaseReady) {
+      return false;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_oemHintShownKey) ?? false) {
+        return false;
+      }
+      if (prefs.containsKey(_lastPushReceivedAtKey)) {
+        return false;
+      }
+      if (!(prefs.getBool(_notificationPromptShownKey) ?? false)) {
+        return false;
+      }
+      final enabled = await areNotificationsEnabled();
+      if (!enabled) {
+        return true;
+      }
+      final firstSyncMs = prefs.getInt(_firstPushSyncAtKey);
+      if (firstSyncMs == null) {
+        return false;
+      }
+      final firstSync = DateTime.fromMillisecondsSinceEpoch(firstSyncMs);
+      return _clock().difference(firstSync) >= gracePeriod;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Marks the one-time OEM push troubleshooting hint screen as seen.
+  Future<void> markPushTroubleshootingHintShown() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_oemHintShownKey, true);
+    } catch (_) {
+      // Ignore in non-plugin test environments.
+    }
+  }
+
   /// Processes a foreground message's data/notification payload.
   Future<void> handleForegroundData(
     Map<String, dynamic> data, {
@@ -401,7 +688,13 @@ class NotificationService {
     String? notificationBody,
     bool showLocalBanner = true,
   }) async {
+    await _recordPushReceived(_clock());
     final payload = parsePushPayload(data);
+    if (kDebugMode) {
+      debugPrint(
+        '[PUSH] foreground message type=${payload?.type ?? 'notification'} id=${payload?.id ?? 'none'}',
+      );
+    }
     final title = payload != null
         ? (notificationTitle?.trim().isNotEmpty == true
             ? notificationTitle!.trim()
@@ -409,7 +702,8 @@ class NotificationService {
         : notificationTitle?.trim();
 
     if (showLocalBanner && title != null && title.isNotEmpty) {
-      await _showLocalNotification(
+      final shower = localNotificationShower ?? _showLocalNotification;
+      await shower(
         _localNotifications,
         payload: payload,
         title: title,
@@ -425,20 +719,51 @@ class NotificationService {
 
   /// Routes from a raw notification data map when tapped.
   void handleNotificationTapData(Map<String, dynamic> data) {
+    unawaited(_recordPushReceived(_clock()));
     final payload = parsePushPayload(data);
     if (payload != null) {
       handlePayloadTap(payload);
     }
   }
 
-  /// Navigates to the screen for [payload] and invalidates REST providers so
-  /// fresh data is always fetched from the server.
+  /// Navigates to the screen for [payload] (or defers until signed in) and
+  /// invalidates REST providers so fresh data is always fetched from the server.
   void handlePayloadTap(PushPayload payload) {
-    _invalidateForPayload(payload);
     final route = routeForPushPayload(payload);
-    if (route != null) {
-      _ref.read(routerProvider).push(route);
+    if (route == null) {
+      return;
     }
+    if (_ref.read(authControllerProvider).status != AuthStatus.signedIn) {
+      _pendingTapPayload = payload;
+      if (kDebugMode) {
+        debugPrint(
+          '[PUSH] deferred tap until signed in: type=${payload.type} id=${payload.id}',
+        );
+      }
+      return;
+    }
+    _invalidateForPayload(payload);
+    if (kDebugMode) {
+      debugPrint(
+        '[PUSH] tap type=${payload.type} id=${payload.id} -> route=$route',
+      );
+    }
+    _ref.read(routerProvider).push(route);
+  }
+
+  /// Executes any notification tap captured while the app launched terminated.
+  void flushPendingTapNavigation() {
+    final pending = _pendingTapPayload;
+    if (pending == null ||
+        _ref.read(authControllerProvider).status != AuthStatus.signedIn) {
+      return;
+    }
+    _pendingTapPayload = null;
+    Future.microtask(() {
+      if (_ref.read(authControllerProvider).status == AuthStatus.signedIn) {
+        handlePayloadTap(pending);
+      }
+    });
   }
 
   void _invalidateForPayload(PushPayload payload) {
@@ -475,6 +800,3 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   ref.onDispose(service.dispose);
   return service;
 });
-
-/// Backwards-compatible provider alias matching pre-Phase 3 callers.
-final pushServiceProvider = notificationServiceProvider;

@@ -5,15 +5,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:myconnect/core/config/app_config.dart';
 import 'package:myconnect/core/errors.dart';
 import 'package:myconnect/core/result.dart';
+import 'package:myconnect/data/providers.dart';
+import 'package:myconnect/data/repositories/call_repository.dart';
+import 'package:myconnect/data/repositories/profile_repository.dart';
 import 'package:myconnect/features/documents/application/document_service.dart';
 import 'package:myconnect/features/documents/data/document_models.dart';
 import 'package:myconnect/features/documents/data/document_repository.dart';
 import 'package:myconnect/features/documents/presentation/documents_screen.dart';
+import 'package:myconnect/features/profile/presentation/profile_screen.dart';
+import 'package:myconnect_api/myconnect_api.dart';
 import 'package:open_filex/open_filex.dart';
 
 class _MockDocumentRepository extends Mock implements DocumentRepository {}
+
+class _MockProfileRepository extends Mock implements ProfileRepository {}
+
+class _MockCallRepository extends Mock implements CallRepository {}
 
 void main() {
   setUpAll(() {
@@ -182,7 +192,7 @@ void main() {
           (_) async => Success(
             SignedDocumentUrl(
               url: 'https://s3.ap-south-1.amazonaws.com/bucket/doc_900?sig=abc',
-              expiresAt: DateTime.utc(2026, 4, 1, 11, 5),
+              expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
             ),
           ),
         );
@@ -278,7 +288,7 @@ void main() {
           (_) async => Success(
             SignedDocumentUrl(
               url: 'https://s3.ap-south-1.amazonaws.com/bucket/doc_77?sig=ok',
-              expiresAt: DateTime.utc(2026, 4, 1, 12, 5),
+              expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
             ),
           ),
         );
@@ -338,5 +348,158 @@ void main() {
         verify(() => repo.getSignedViewUrl('doc_77')).called(1);
       },
     );
+
+    test('signed URLs are rejected when expired and never cached across fetches', () async {
+      final repo = _MockDocumentRepository();
+      var callCount = 0;
+
+      when(() => repo.getSignedViewUrl('doc_cache_check')).thenAnswer((_) async {
+        callCount++;
+        if (callCount == 1) {
+          return Success(
+            SignedDocumentUrl(
+              url: 'https://s3.ap-south-1.amazonaws.com/private/doc?expired=1',
+              expiresAt: DateTime.now().toUtc().subtract(const Duration(seconds: 5)),
+            ),
+          );
+        }
+        return Success(
+          SignedDocumentUrl(
+            url: 'https://s3.ap-south-1.amazonaws.com/private/doc?v=$callCount',
+            expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
+          ),
+        );
+      });
+
+      final container = ProviderContainer(
+        overrides: [documentRepositoryProvider.overrideWithValue(repo)],
+      );
+      addTearDown(container.dispose);
+
+      final service = container.read(documentServiceProvider);
+
+      final expiredResult = await service.fetchSignedUrl('doc_cache_check');
+      expect(expiredResult, isA<Failure<SignedDocumentUrl>>());
+
+      final firstFresh = await service.fetchSignedUrl('doc_cache_check');
+      final secondFresh = await service.fetchSignedUrl('doc_cache_check');
+
+      expect((firstFresh as Success<SignedDocumentUrl>).value.url, contains('v=2'));
+      expect((secondFresh as Success<SignedDocumentUrl>).value.url, contains('v=3'));
+      verify(() => repo.getSignedViewUrl('doc_cache_check')).called(3);
+    });
+
+    testWidgets('hides Documents entry in live mode when feature flag is off and blocks API calls', (
+      tester,
+    ) async {
+      expect(AppConfig.enableDocuments, isFalse);
+      expect(AppConfig.isDocumentsEnabled, isTrue); // mock mode default
+
+      final profileRepo = _MockProfileRepository();
+      final callRepo = _MockCallRepository();
+      final docRepo = _MockDocumentRepository();
+      when(() => profileRepo.getMe())
+          .thenAnswer((_) => MockProfileRepository().getMe());
+      when(() => callRepo.getCalls(pendingOnly: true, limit: 1)).thenAnswer(
+        (_) async => const Success(CursorPage<Call>(items: [], nextCursor: null)),
+      );
+
+      // 1) Flag disabled (live mode default): Profile hides tile & DocumentsScreen stays offline.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            documentsFeatureEnabledProvider.overrideWithValue(false),
+            profileRepositoryProvider.overrideWithValue(profileRepo),
+            callRepositoryProvider.overrideWithValue(callRepo),
+            documentRepositoryProvider.overrideWithValue(docRepo),
+          ],
+          child: const MaterialApp(home: ProfileScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.drag(find.byType(ListView), const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('profile_documents_tile')), findsNothing);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            documentsFeatureEnabledProvider.overrideWithValue(false),
+            documentRepositoryProvider.overrideWithValue(docRepo),
+          ],
+          child: const MaterialApp(home: DocumentsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Documents unavailable'), findsOneWidget);
+      verifyNever(() => docRepo.listDocuments(
+            leadId: any(named: 'leadId'),
+            customerId: any(named: 'customerId'),
+          ));
+
+      // 2) Flag enabled (mock mode): Profile exposes tile as expected.
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            documentsFeatureEnabledProvider.overrideWithValue(true),
+            profileRepositoryProvider.overrideWithValue(profileRepo),
+            callRepositoryProvider.overrideWithValue(callRepo),
+          ],
+          child: const MaterialApp(home: ProfileScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('profile_documents_tile')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.byKey(const Key('profile_documents_tile')), findsOneWidget);
+    });
+
+    test('recording security: Call model and all employee screens/APIs never expose recording URLs', () {
+      // 1) Generated Call JSON schema contains zero recording fields.
+      final serialized = Call(
+        id: 'call_1',
+        direction: CallDirection.outbound,
+        status: CallStatus.ended,
+        dispositionRequired: false,
+      ).toJson();
+      final offendingJsonKeys = serialized.keys
+          .where((k) => k.toLowerCase().contains('recording'))
+          .toList();
+      expect(offendingJsonKeys, isEmpty);
+
+      // 2) Scan non-generated app sources (screens, models, endpoints, repositories, services)
+      // to guarantee zero recording URL fields or recording endpoints exist.
+      final libDir = Directory('lib');
+      expect(libDir.existsSync(), isTrue);
+
+      final forbiddenPattern = RegExp(
+        r'(recording_url|recordingUrl|recordingSignedUrl|recording_key|recordingKey|/admin/calls/.*/recording)',
+        caseSensitive: false,
+      );
+      final violations = <String>[];
+      for (final entity in libDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) {
+          continue;
+        }
+        final source = entity.readAsStringSync();
+        if (forbiddenPattern.hasMatch(source)) {
+          violations.add(entity.path);
+        }
+      }
+      expect(
+        violations,
+        isEmpty,
+        reason: 'Call recordings are admin-web only and must never appear in employee app files.',
+      );
+    });
   });
 }

@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:myconnect_api/myconnect_api.dart';
 
-import '../core/env.dart';
+import '../core/config/app_config.dart';
 import '../features/auth/application/auth_controller.dart';
 import '../services/session_store.dart';
 import 'api/dio_client.dart';
@@ -15,6 +15,13 @@ import 'repositories/lead_repository.dart';
 import 'repositories/live_auth_repository.dart';
 import 'repositories/mock_auth_repository.dart';
 import 'repositories/profile_repository.dart';
+
+/// Whether `API_MODE` is `mock` (overridable in tests to verify live-mode UI).
+final isMockModeProvider = Provider<bool>((ref) => AppConfig.isMock);
+
+/// Whether Private Documents are enabled (`mock` mode or `ENABLE_DOCUMENTS=true`).
+final documentsFeatureEnabledProvider =
+    Provider<bool>((ref) => AppConfig.isDocumentsEnabled);
 
 /// Secure session token storage provider.
 final sessionStoreProvider = Provider<SessionStore>((ref) {
@@ -30,10 +37,10 @@ final myconnectApiProvider = Provider<MyconnectApi>((ref) {
   );
 });
 
-/// Authentication repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Authentication repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   final sessionStore = ref.watch(sessionStoreProvider);
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockAuthRepository(sessionStore: sessionStore);
   }
   return LiveAuthRepository(
@@ -42,9 +49,9 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
   );
 });
 
-/// Profile & Today repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Profile & Today repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockProfileRepository();
   }
   final api = ref.watch(myconnectApiProvider);
@@ -54,9 +61,9 @@ final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
   );
 });
 
-/// Lead repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Lead repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final leadRepositoryProvider = Provider<LeadRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockLeadRepository();
   }
   return LiveLeadRepository(
@@ -64,9 +71,9 @@ final leadRepositoryProvider = Provider<LeadRepository>((ref) {
   );
 });
 
-/// Customer repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Customer repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final customerRepositoryProvider = Provider<CustomerRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockCustomerRepository();
   }
   return LiveCustomerRepository(
@@ -74,9 +81,9 @@ final customerRepositoryProvider = Provider<CustomerRepository>((ref) {
   );
 });
 
-/// Call repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Call repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final callRepositoryProvider = Provider<CallRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockCallRepository(persistPendingInPrefs: true);
   }
   return LiveCallRepository(
@@ -84,9 +91,9 @@ final callRepositoryProvider = Provider<CallRepository>((ref) {
   );
 });
 
-/// Follow-up repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Follow-up repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final followUpRepositoryProvider = Provider<FollowUpRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockFollowUpRepository();
   }
   return LiveFollowUpRepository(
@@ -94,9 +101,9 @@ final followUpRepositoryProvider = Provider<FollowUpRepository>((ref) {
   );
 });
 
-/// Activity repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Activity repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final activityRepositoryProvider = Provider<ActivityRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return const MockActivityRepository();
   }
   return LiveActivityRepository(
@@ -104,9 +111,9 @@ final activityRepositoryProvider = Provider<ActivityRepository>((ref) {
   );
 });
 
-/// Device FCM token repository provider (`mock` vs `live` via [Env.apiMode]).
+/// Device FCM token repository provider (`mock` vs `live` via [AppConfig.apiMode]).
 final deviceRepositoryProvider = Provider<DeviceRepository>((ref) {
-  if (Env.isMock) {
+  if (AppConfig.isMock) {
     return MockDeviceRepository();
   }
   return LiveDeviceRepository(

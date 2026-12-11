@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/providers.dart';
+import '../../features/activity/application/activity_controller.dart';
 import '../../features/calls/application/pending_outcome_controller.dart';
 import '../../features/followups/application/followups_controller.dart';
 import '../../features/inbound/application/inbound_controller.dart';
@@ -121,11 +124,27 @@ class RealtimeService {
     this._ref, {
     WebSocketConnector? webSocketConnector,
     this.authDio,
-  }) : _webSocketConnector =
-            webSocketConnector ?? ((uri) => WebSocket.connect(uri.toString()));
+    this.isConfiguredOverride,
+    this.disconnectBannerDelay = const Duration(seconds: 4),
+    Random? random,
+    this.apiBaseOverride,
+  })  : _webSocketConnector =
+            webSocketConnector ?? ((uri) => WebSocket.connect(uri.toString())),
+        _random = random ?? Random();
 
   final Ref _ref;
   final WebSocketConnector _webSocketConnector;
+  final Random _random;
+
+  /// Optional test override for whether Reverb connection prerequisites exist.
+  final bool? isConfiguredOverride;
+
+  /// Optional test override for deriving the `/broadcasting/auth` URL.
+  final String? apiBaseOverride;
+
+  /// Delay before surfacing [RealtimeConnectionBanner] on socket drop so brief
+  /// network handoffs do not flash the offline banner.
+  final Duration disconnectBannerDelay;
 
   /// Optional [Dio] override used when authorizing private channels.
   final Dio? authDio;
@@ -139,6 +158,7 @@ class RealtimeService {
   StreamSubscription<dynamic>? _socketSub;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
+  Timer? _bannerDelayTimer;
 
   bool _isConnected = false;
   bool _shouldStayConnected = false;
@@ -176,14 +196,20 @@ class RealtimeService {
   bool get isConnected => _isConnected;
 
   bool get _isConfigured =>
-      !AppConfig.isMock &&
-      AppConfig.reverbAppKey.isNotEmpty &&
-      AppConfig.reverbHost.isNotEmpty &&
-      AppConfig.apiBaseUrl.isNotEmpty;
+      isConfiguredOverride ??
+      (!AppConfig.isMock &&
+          AppConfig.reverbAppKey.isNotEmpty &&
+          AppConfig.reverbHost.isNotEmpty &&
+          AppConfig.apiBaseUrl.isNotEmpty);
 
   /// Connects and subscribes to `private-employee.{userId}` in live mode.
   Future<void> connect(String userId) async {
     if (!_isConfigured || userId.isEmpty) {
+      if (kDebugMode) {
+        debugPrint(
+          '[REALTIME] connect skipped (mock=${AppConfig.isMock}, host=${AppConfig.reverbHost.isNotEmpty}, key=${AppConfig.reverbAppKey.isNotEmpty})',
+        );
+      }
       return;
     }
     if (_isConnected && _activeUserId == userId) {
@@ -195,6 +221,11 @@ class RealtimeService {
     _shouldStayConnected = true;
     _reconnectTimer?.cancel();
     _setStatus(RealtimeConnectionStatus.connecting);
+    if (kDebugMode) {
+      debugPrint(
+        '[REALTIME] connecting private-employee.$userId -> ${AppConfig.reverbUseTls ? 'wss' : 'ws'}://${AppConfig.reverbHost}:${AppConfig.reverbPort}',
+      );
+    }
 
     await _openSocket();
   }
@@ -233,15 +264,26 @@ class RealtimeService {
     }
   }
 
-  /// Disconnects from Reverb (called on logout and when app enters background).
-  Future<void> disconnect() async {
+  /// Disconnects from Reverb (called on logout and when backgrounded > 30s).
+  Future<void> disconnect({bool clearSessionState = false}) async {
     _shouldStayConnected = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _bannerDelayTimer?.cancel();
+    _bannerDelayTimer = null;
     _pingTimer?.cancel();
     _pingTimer = null;
+    if (clearSessionState) {
+      _activeUserId = null;
+      _hasConnectedOnce = false;
+      _reconnectAttempt = 0;
+      _channels.clear();
+    }
     await _closeSocket();
     _setStatus(RealtimeConnectionStatus.disconnected);
+    if (kDebugMode) {
+      debugPrint('[REALTIME] disconnected');
+    }
   }
 
   /// Re-syncs Today and pending outcome state after a socket reconnect.
@@ -280,9 +322,15 @@ class RealtimeService {
     }
 
     final id = parseRealtimeEventId(data);
+    if (kDebugMode) {
+      debugPrint(
+        '[REALTIME] event=$eventName channel=${channelName ?? 'unknown'} id=${id ?? 'none'}',
+      );
+    }
     switch (eventName) {
       case 'call.updated':
         _ref.invalidate(todayControllerProvider);
+        _ref.invalidate(activityControllerProvider);
       case 'call.disposition_required':
         _ref.invalidate(todayControllerProvider);
         _ref.read(pendingOutcomeControllerProvider.notifier).checkPending();
@@ -355,7 +403,12 @@ class RealtimeService {
           _isConnected = true;
           _socketId = socketId;
           _reconnectAttempt = 0;
+          _bannerDelayTimer?.cancel();
+          _bannerDelayTimer = null;
           _setStatus(RealtimeConnectionStatus.connected);
+          if (kDebugMode) {
+            debugPrint('[REALTIME] connected socket_id=$socketId');
+          }
           _startHeartbeat(timeoutSec);
           for (final ch in List<String>.of(_channels)) {
             await _subscribeChannel(ch);
@@ -369,6 +422,20 @@ class RealtimeService {
 
       if (eventName == 'pusher:ping') {
         _sendFrame('pusher:pong', <String, dynamic>{});
+        return;
+      }
+
+      if (eventName == 'pusher:error') {
+        final payload = dataString != null ? jsonDecode(dataString) : null;
+        final code = payload is Map && payload['code'] is num
+            ? (payload['code'] as num).toInt()
+            : null;
+        if (kDebugMode) {
+          debugPrint('[REALTIME] pusher:error code=$code');
+        }
+        if (code != null && code >= 4000 && code < 4100) {
+          await disconnect();
+        }
         return;
       }
 
@@ -400,20 +467,35 @@ class RealtimeService {
       return;
     }
 
-    final authMap = await _authorizeChannel(
+    final authResult = await _authorizeChannel(
       channelName: channelName,
       socketId: socketId,
     );
-    final auth = authMap['auth']?.toString();
+    if (authResult.denied) {
+      if (kDebugMode) {
+        debugPrint(
+          '[REALTIME] auth denied for $channelName — stopping reconnects',
+        );
+      }
+      await disconnect();
+      return;
+    }
+    final auth = authResult.payload['auth']?.toString();
     if (auth == null || auth.isEmpty) {
+      if (kDebugMode) {
+        debugPrint('[REALTIME] auth failed for $channelName');
+      }
       return;
     }
 
+    if (kDebugMode) {
+      debugPrint('[REALTIME] subscribed $channelName');
+    }
     _sendFrame('pusher:subscribe', {
       'channel': channelName,
       'auth': auth,
-      if (authMap['channel_data'] != null)
-        'channel_data': authMap['channel_data'],
+      if (authResult.payload['channel_data'] != null)
+        'channel_data': authResult.payload['channel_data'],
     });
   }
 
@@ -445,11 +527,28 @@ class RealtimeService {
     _pingTimer?.cancel();
     _pingTimer = null;
     if (_shouldStayConnected) {
-      _setStatus(
-        _reconnectAttempt >= 3
-            ? RealtimeConnectionStatus.offline
-            : RealtimeConnectionStatus.reconnecting,
-      );
+      final targetStatus = _reconnectAttempt >= 3
+          ? RealtimeConnectionStatus.offline
+          : RealtimeConnectionStatus.reconnecting;
+      if (disconnectBannerDelay == Duration.zero ||
+          _connectionStatus == RealtimeConnectionStatus.reconnecting ||
+          _connectionStatus == RealtimeConnectionStatus.offline) {
+        _setStatus(targetStatus);
+      } else {
+        _bannerDelayTimer ??= Timer(disconnectBannerDelay, () {
+          _bannerDelayTimer = null;
+          if (!_isConnected && _shouldStayConnected) {
+            _setStatus(
+              _reconnectAttempt >= 3
+                  ? RealtimeConnectionStatus.offline
+                  : RealtimeConnectionStatus.reconnecting,
+            );
+          }
+        });
+      }
+      if (kDebugMode) {
+        debugPrint('[REALTIME] socket dropped -> reconnect scheduled');
+      }
       _scheduleReconnect();
     } else {
       _setStatus(RealtimeConnectionStatus.disconnected);
@@ -460,9 +559,12 @@ class RealtimeService {
     if (!_shouldStayConnected || (_reconnectTimer?.isActive ?? false)) {
       return;
     }
-    final seconds = (2 << _reconnectAttempt).clamp(2, 30);
+    final baseSeconds = (2 << _reconnectAttempt).clamp(2, 30);
+    final jitterMs = _random.nextInt(1000);
     _reconnectAttempt++;
-    _reconnectTimer = Timer(Duration(seconds: seconds), () {
+    final delay =
+        Duration(seconds: baseSeconds) + Duration(milliseconds: jitterMs);
+    _reconnectTimer = Timer(delay, () {
       if (_shouldStayConnected) {
         _openSocket();
       }
@@ -485,14 +587,14 @@ class RealtimeService {
     }
   }
 
-  Future<Map<String, dynamic>> _authorizeChannel({
+  Future<({Map<String, dynamic> payload, bool denied})> _authorizeChannel({
     required String channelName,
     required String socketId,
   }) async {
     final token = await _ref.read(sessionStoreProvider).readToken();
-    final url = broadcastingAuthUrl(AppConfig.apiBaseUrl);
+    final url = broadcastingAuthUrl(apiBaseOverride ?? AppConfig.apiBaseUrl);
     if (token == null || token.isEmpty || url.isEmpty) {
-      return {};
+      return (payload: <String, dynamic>{}, denied: false);
     }
     try {
       final dio = authDio ??
@@ -519,9 +621,16 @@ class RealtimeService {
           },
         ),
       );
-      return response.data ?? <String, dynamic>{};
+      return (
+        payload: response.data ?? <String, dynamic>{},
+        denied: false,
+      );
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      final denied = code == 401 || code == 403;
+      return (payload: <String, dynamic>{}, denied: denied);
     } catch (_) {
-      return {};
+      return (payload: <String, dynamic>{}, denied: false);
     }
   }
 
@@ -529,6 +638,7 @@ class RealtimeService {
   void dispose() {
     _shouldStayConnected = false;
     _reconnectTimer?.cancel();
+    _bannerDelayTimer?.cancel();
     _pingTimer?.cancel();
     _closeSocket();
     _eventController.close();

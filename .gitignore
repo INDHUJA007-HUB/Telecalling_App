@@ -54,4 +54,12 @@ key.properties
 .env
 *.env
 !*.env.example
+env/*.json
+!env/*.example.json
 build/
+
+# Cloud credential exports / service-account keys (never commit)
+*accessKeys*.csv
+*credentials*.json
+*service-account*.json
+myconnect-recordings*.csv

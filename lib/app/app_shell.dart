@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +28,9 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
+  StreamSubscription<RealtimeEvent>? _realtimeSub;
+  Timer? _backgroundDisconnectTimer;
+  static const Duration backgroundDisconnectDelay = Duration(seconds: 30);
   static const _tabTitles = [
     'Today',
     'My Leads',
@@ -37,12 +42,23 @@ class _AppShellState extends ConsumerState<AppShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _realtimeSub =
+        ref.read(realtimeServiceProvider).eventStream.listen((event) {
+      if (event.eventName != 'inbound.alert' || !mounted) {
+        return;
+      }
+      final callId = event.payload?['id']?.toString().trim();
+      if (callId != null && callId.isNotEmpty) {
+        context.push('/inbound/$callId');
+      }
+    });
     Future.microtask(() async {
       await ref
           .read(pendingOutcomeControllerProvider.notifier)
           .checkPending(fromResume: false);
       final push = ref.read(notificationServiceProvider);
       await push.initialize();
+      push.flushPendingTapNavigation();
       final userId = ref.read(authControllerProvider).profile?.id;
       if (userId != null) {
         await ref.read(realtimeServiceProvider).connect(userId);
@@ -51,12 +67,18 @@ class _AppShellState extends ConsumerState<AppShell>
         if (mounted) {
           context.push('/notifications/permission');
         }
+      } else if (mounted && await push.shouldShowPushTroubleshootingHint()) {
+        if (mounted) {
+          context.push('/notifications/troubleshoot');
+        }
       }
     });
   }
 
   @override
   void dispose() {
+    _backgroundDisconnectTimer?.cancel();
+    _realtimeSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -68,9 +90,16 @@ class _AppShellState extends ConsumerState<AppShell>
         state == AppLifecycleState.inactive) {
       notifier.noteAppPaused();
       if (state == AppLifecycleState.paused) {
-        ref.read(realtimeServiceProvider).disconnect();
+        _backgroundDisconnectTimer?.cancel();
+        _backgroundDisconnectTimer = Timer(backgroundDisconnectDelay, () {
+          if (mounted) {
+            ref.read(realtimeServiceProvider).disconnect();
+          }
+        });
       }
     } else if (state == AppLifecycleState.resumed) {
+      _backgroundDisconnectTimer?.cancel();
+      _backgroundDisconnectTimer = null;
       notifier.checkPending(fromResume: true);
       final userId = ref.read(authControllerProvider).profile?.id;
       if (userId != null) {

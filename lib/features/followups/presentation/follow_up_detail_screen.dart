@@ -81,7 +81,7 @@ class _FollowUpDetailBodyState extends ConsumerState<_FollowUpDetailBody> {
             const SnackBar(content: Text('Follow-up completed')),
           );
       case Failure<FollowUp>(:final error):
-        setState(() => _actionError = error.message);
+        setState(() => _actionError = error.primaryValidationMessage);
     }
   }
 
@@ -144,7 +144,7 @@ class _FollowUpDetailBodyState extends ConsumerState<_FollowUpDetailBody> {
             const SnackBar(content: Text('Follow-up rescheduled')),
           );
       case Failure<FollowUp>(:final error):
-        setState(() => _actionError = error.message);
+        setState(() => _actionError = error.primaryValidationMessage);
     }
   }
 

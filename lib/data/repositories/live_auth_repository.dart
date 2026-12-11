@@ -5,6 +5,7 @@ import '../../core/result.dart';
 import '../../services/session_store.dart';
 import '../api/dio_client.dart';
 import 'auth_repository.dart';
+import 'response_sanity.dart';
 
 /// Live [AuthRepository] backed by [AccountApi].
 class LiveAuthRepository implements AuthRepository {
@@ -40,7 +41,10 @@ class LiveAuthRepository implements AuthRepository {
           message: 'Empty activation response.',
         );
       }
-      return data;
+      return AuthActivatePost200Response(
+        token: data.token,
+        profile: sanitizeProfile(data.profile),
+      );
     });
     if (result case Success<AuthActivatePost200Response>(:final value)) {
       await _sessionStore.saveSession(
@@ -72,7 +76,10 @@ class LiveAuthRepository implements AuthRepository {
           message: 'Empty login response.',
         );
       }
-      return data;
+      return AuthActivatePost200Response(
+        token: data.token,
+        profile: sanitizeProfile(data.profile),
+      );
     });
     if (result case Success<AuthActivatePost200Response>(:final value)) {
       await _sessionStore.saveSession(

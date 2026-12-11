@@ -3,6 +3,7 @@ import 'package:myconnect_api/myconnect_api.dart';
 import '../../core/errors.dart';
 import '../../core/result.dart';
 import '../api/dio_client.dart';
+import 'response_sanity.dart';
 
 /// Repository for assigned leads and lead details.
 abstract interface class LeadRepository {
@@ -47,7 +48,7 @@ class LiveLeadRepository implements LeadRepository {
           );
         }
         return CursorPage<Lead>(
-          items: data.data,
+          items: [for (final item in data.data) sanitizeLead(item)],
           nextCursor: data.nextCursor,
         );
       });
@@ -63,7 +64,7 @@ class LiveLeadRepository implements LeadRepository {
             statusCode: 404,
           );
         }
-        return data;
+        return sanitizeLeadDetail(data);
       });
 }
 

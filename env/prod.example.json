@@ -1,0 +1,9 @@
+{
+  "API_MODE": "live",
+  "API_BASE": "https://api.example.com/api/v1",
+  "REVERB_HOST": "api.example.com",
+  "REVERB_PORT": 443,
+  "REVERB_APP_KEY": "REPLACE_WITH_REVERB_APP_KEY",
+  "REVERB_TLS": true,
+  "ENABLE_DOCUMENTS": false
+}

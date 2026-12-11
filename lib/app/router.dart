@@ -17,6 +17,7 @@ import '../features/inbound/presentation/inbound_alert_screen.dart';
 import '../features/leads/presentation/lead_detail_screen.dart';
 import '../features/leads/presentation/leads_screen.dart';
 import '../features/notifications/presentation/notification_permission_screen.dart';
+import '../features/notifications/presentation/oem_push_hint_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/telephony/presentation/call_history_screen.dart';
 import '../features/today/presentation/today_screen.dart';
@@ -151,6 +152,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/notifications/permission',
         builder: (context, state) => const NotificationPermissionScreen(),
+      ),
+      GoRoute(
+        path: '/notifications/troubleshoot',
+        builder: (context, state) => const OemPushHintScreen(),
       ),
       GoRoute(
         path: '/documents',

@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/env.dart';
 import '../../../core/errors.dart';
+import '../../../data/providers.dart';
 import '../application/auth_controller.dart';
 
 /// Employee sign-in screen.
@@ -186,7 +186,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           isSubmitting ? null : () => context.go('/activate'),
                       child: const Text('First time here? Activate account'),
                     ),
-                    if (Env.isMock) ...[
+                    if (ref.watch(isMockModeProvider)) ...[
                       const SizedBox(height: 12),
                       OutlinedButton.icon(
                         key: const Key('mock_quick_enter_button'),
