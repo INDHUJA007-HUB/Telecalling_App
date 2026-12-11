@@ -1,0 +1,67 @@
+# Render-ready image for MY CONNECT API.
+#
+# One container runs the whole backend:
+#   nginx (public, listens on Render's $PORT)  +  php-fpm  +  reverb  +  queue worker  +  scheduler
+# so the free Render plan only needs a single always-on instance.
+FROM php:8.3-fpm
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    curl \
+    unzip \
+    zip \
+    nginx \
+    gettext-base \
+    supervisor \
+    libpng-dev \
+    libonig-dev \
+    libxml2-dev \
+    libzip-dev \
+    libicu-dev \
+    && docker-php-ext-install -j$(nproc) \
+        pdo_mysql \
+        mbstring \
+        exif \
+        pcntl \
+        bcmath \
+        gd \
+        zip \
+        intl \
+        sockets \
+        opcache \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /var/www/html
+
+# Application code
+COPY . /var/www/html
+
+# PHP, nginx and supervisor configuration
+COPY docker/php/local.ini /usr/local/etc/php/conf.d/zz-local.ini
+COPY docker/nginx/render.conf.template /etc/nginx/templates/default.conf.template
+COPY docker/render/supervisord.conf /etc/supervisor/conf.d/myconnect.conf
+COPY docker/render/start.sh /usr/local/bin/start.sh
+RUN chmod +x /usr/local/bin/start.sh
+
+# Install PHP dependencies without dev packages. Composer scripts are deferred
+# to runtime (start.sh) because they need the real environment.
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
+
+# Only our $PORT server block should be active.
+RUN rm -f /etc/nginx/sites-enabled/default
+
+# Writable runtime directories owned by the php-fpm user.
+RUN mkdir -p storage/app/private storage/app/public storage/framework/cache \
+        storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R ug+rwX storage bootstrap/cache
+
+# Render injects its own PORT at runtime; 10000 is Render's default.
+EXPOSE 10000
+
+CMD ["/usr/local/bin/start.sh"]

@@ -1,0 +1,153 @@
+# Render Blueprint for MY CONNECT.
+# Backend: Laravel API (Docker), all-in-one container (nginx + php-fpm + reverb + queue + scheduler).
+# Database: external MySQL (Aiven) - Render has no managed MySQL.
+# Cache/queue: Render Key Value (Redis-compatible), internal connection.
+#
+# After the first deploy, open the service in the Render Dashboard and fill the
+# values marked "sync: false" (they are intentionally not stored in this file).
+
+services:
+  - type: web
+    name: my-connect-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./myconnect-api
+    dockerfilePath: ./myconnect-api/Dockerfile.render
+    healthCheckPath: /api/v1/health
+    envVars:
+      # --- Application ---
+      - key: APP_NAME
+        value: MY CONNECT
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_KEY
+        sync: false
+      - key: APP_URL
+        value: https://my-connect-api.onrender.com
+      - key: APP_BUSINESS_TIMEZONE
+        value: Asia/Kolkata
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: LOG_LEVEL
+        value: warning
+      - key: MYCONNECT_WEB_DEMO_ENABLED
+        value: "false"
+
+      # --- Database (external MySQL, e.g. Aiven) ---
+      - key: DB_CONNECTION
+        value: mysql
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_DATABASE
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # Path to the MySQL CA cert (Render Secret File). Set only if the DB requires TLS.
+      - key: MYSQL_ATTR_SSL_CA
+        sync: false
+
+      # --- Redis (Render Key Value, internal) ---
+      - key: SESSION_DRIVER
+        value: redis
+      - key: CACHE_STORE
+        value: redis
+      - key: QUEUE_CONNECTION
+        value: redis
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: my-connect-redis
+          property: connectionString
+
+      # --- Reverb (served through the same public port) ---
+      - key: BROADCAST_CONNECTION
+        value: reverb
+      - key: REVERB_APP_ID
+        value: myconnect
+      - key: REVERB_APP_KEY
+        generateValue: true
+      - key: REVERB_APP_SECRET
+        generateValue: true
+      - key: REVERB_HOST
+        value: 127.0.0.1
+      - key: REVERB_PORT
+        value: "8080"
+      - key: REVERB_SCHEME
+        value: http
+      - key: REVERB_SERVER_HOST
+        value: 127.0.0.1
+      - key: REVERB_SERVER_PORT
+        value: "8080"
+      - key: REVERB_ALLOWED_ORIGINS
+        value: "*"
+
+      # --- Telephony (Exotel) ---
+      - key: TELEPHONY_PROVIDER
+        value: exotel
+      - key: TELEPHONY_WEBHOOK_BASE_URL
+        value: https://my-connect-api.onrender.com
+      - key: TELEPHONY_WEBHOOK_SECRET
+        sync: false
+      - key: EXOTEL_LIVE_ENABLED
+        value: "true"
+      - key: EXOTEL_ACCOUNT_SID
+        sync: false
+      - key: EXOTEL_API_KEY
+        sync: false
+      - key: EXOTEL_API_TOKEN
+        sync: false
+      - key: EXOTEL_SUBDOMAIN
+        value: api.exotel.com
+      - key: EXOTEL_CALLER_ID
+        value: "08047286302"
+      - key: EXOTEL_INBOUND_NUMBER
+        value: "08047286302"
+      - key: EXOTEL_TEST_NUMBERS
+        sync: false
+      - key: PLIVO_LIVE_ENABLED
+        value: "false"
+
+      # --- Recording (gates the "record" flag; consent already confirmed) ---
+      - key: PLIVO_RECORDING_ENABLED
+        value: "true"
+      - key: PLIVO_RECORDING_CONSENT_CONFIRMED
+        value: "true"
+      - key: PLIVO_RECORDING_FORMAT
+        value: mp3
+
+      # --- Push (Firebase) ---
+      - key: FIREBASE_LIVE_ENABLED
+        value: "true"
+      - key: FIREBASE_CREDENTIALS
+        value: /etc/secrets/firebase-credentials.json
+
+      # --- Recordings storage (private S3) ---
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_DEFAULT_REGION
+        value: us-east-1
+      - key: AWS_BUCKET
+        value: myconnect-recordings-private
+      - key: RECORDINGS_DISK
+        value: s3
+      - key: RECORDINGS_MAX_BYTES
+        value: "52428800"
+      - key: RECORDINGS_URL_TTL_MINUTES
+        value: "5"
+
+  # Redis-compatible cache/queue backend used by the API.
+  - type: keyvalue
+    name: my-connect-redis
+    plan: free
+    region: singapore
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
